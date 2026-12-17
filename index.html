@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>손 추적 테스트</title>
+<meta name="claude:search" content="카메라나 영상 속 양손의 관절 21개를 실시간으로 추적해 빨간 점과 초록 선으로 그려 주는 손 인식 테스트 도구입니다. 초당 처리 수, 처리 시간, 인식률, 확신도를 화면에 보여 주고, 두 손 손가락 끝 사이에 줄을 걸어 길이에 따라 음이 나게 할 수 있습니다. 어두운 화면의 카메라 앱 모양이며 핸드 트래킹, 제스처 인식, 손가락 악기 데모라고도 부릅니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0d1012;--panel:#161b1e;--line:#283034;--ink:#eef2f1;--mute:#a3adaf;--red:#ff4b3e;--green:#3ddc84;--amber:#ffb23e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR",system-ui,-apple-system,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:16px 16px 40px}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;margin:6px 0 6px;font-weight:700;letter-spacing:-.01em}
+h1 i{font-style:normal;color:var(--green)}
+.lead{color:var(--mute);margin:0 0 14px;max-width:70ch}
+.wrap{width:100%}
+.stage{position:relative;background:#000;border-radius:14px;overflow:hidden;margin:0 auto;height:56vw;max-height:72vh;box-shadow:0 0 0 1px var(--line)}
+#c{width:100%;height:100%;display:block}
+#v{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+#hud{position:absolute;left:10px;top:10px;background:rgba(10,12,14,.72);backdrop-filter:blur(6px);border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums;min-width:170px}
+#hud div{display:flex;justify-content:space-between;gap:14px}
+#hud span{color:var(--mute)}
+#hud b{font-weight:600}
+#hud:empty{display:none}
+#msg{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);width:min(92%,560px);background:rgba(10,12,14,.85);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:15px;text-align:center}
+#msg:empty{display:none}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px;align-items:center}
+button,select,.file{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:8px 14px;cursor:pointer}
+button.main{background:var(--green);color:#06210f;border-color:var(--green);font-weight:700}
+button.on{background:var(--amber);color:#2a1800;border-color:var(--amber);font-weight:600}
+button:focus-visible,select:focus-visible,.file:focus-within,label.chk:focus-within{outline:3px solid var(--amber);outline-offset:2px}
+.file{display:inline-flex;align-items:center;position:relative}
+.file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+label.chk{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 6px;color:var(--mute)}
+label.chk input{width:20px;height:20px;accent-color:var(--green)}
+.opt{display:inline-flex;align-items:center;gap:6px;color:var(--mute)}
+#note{color:var(--amber);margin:8px 0 0;font-size:15px}
+#note:empty{display:none}
+h2{font-size:22px;line-height:1.2;margin:34px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px}
+.card{background:var(--panel);border-radius:12px;padding:14px 16px}
+.card b{display:block;font-size:17px;margin-bottom:2px}
+.card p{margin:0;color:var(--mute);font-size:15px}
+.tips{margin:0;padding-left:1.2em;color:var(--mute);max-width:70ch}
+.tips li{margin:4px 0}
+.small{color:var(--mute);font-size:13px;margin-top:22px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>손 추적 <i>테스트</i></h1>
+<p class="lead">카메라에 양손을 비추면 관절 21개씩을 따라가요. 왼쪽 위 숫자로 얼마나 빠르고 정확하게 잡는지 확인해 보세요.</p>
+
+<div class="wrap" id="wrap">
+  <div class="stage" id="stage">
+    <canvas id="c" width="1280" height="720"></canvas>
+    <video id="v" playsinline muted></video>
+    <div id="hud"></div>
+    <div id="msg"></div>
+  </div>
+</div>
+
+<div class="bar">
+  <button class="main" id="cam" type="button">카메라 시작</button>
+  <button id="flip" type="button">앞뒤 카메라 바꾸기</button>
+  <span class="file" id="filebtn">영상으로 테스트<input id="file" type="file" accept="video/*" aria-label="영상으로 테스트"></span>
+  <button id="stop" type="button" hidden>멈추기</button>
+  <button id="snd" type="button" aria-pressed="false">소리 켜기</button>
+</div>
+<div class="bar">
+  <label class="opt" for="lines">줄
+    <select id="lines">
+      <option value="pair">양손 손가락 끝끼리</option>
+      <option value="pinch">한 손 엄지와 검지</option>
+      <option value="off">줄 없음</option>
+    </select>
+  </label>
+  <label class="opt" for="scale">음계
+    <select id="scale">
+      <option value="penta">펜타토닉 (E)</option>
+      <option value="chrom">반음 전부</option>
+    </select>
+  </label>
+  <label class="chk"><input id="showv" type="checkbox" checked>영상 보이기</label>
+  <label class="chk"><input id="showj" type="checkbox" checked>관절 보이기</label>
+</div>
+<p id="note"></p>
+
+<h2>숫자는 이렇게 보면 돼요</h2>
+<div class="grid">
+  <div class="card"><b>초당 처리</b><p>1초에 몇 장면을 분석했는지예요. 20 이상이면 손을 부드럽게 따라가요.</p></div>
+  <div class="card"><b>처리 시간</b><p>한 장면을 계산하는 데 걸린 시간이에요. 작을수록 반응이 빨라요.</p></div>
+  <div class="card"><b>최근 3초 인식률</b><p>손을 화면에 두었을 때 100%에 가까울수록 놓치지 않고 잡고 있다는 뜻이에요.</p></div>
+  <div class="card"><b>확신도</b><p>모델이 왼손인지 오른손인지 얼마나 확신하는지예요. 손이 가려지면 떨어져요.</p></div>
+</div>
+
+<h2>잘 되게 하려면</h2>
+<ul class="tips">
+  <li>밝은 곳에서 손 전체가 화면 안에 들어오게 해 주세요.</li>
+  <li>양손 모드에서는 두 손 손가락 끝을 가까이 하면 줄이 짧아져 높은 음, 멀리 벌리면 낮은 음이 나요.</li>
+  <li>소리는 '소리 켜기'를 누른 뒤에 나요. 아이폰은 무음 모드를 꺼야 들려요.</li>
+  <li>빠르게 휘두르거나 손가락이 서로 겹치면 잠깐 놓칠 수 있어요. 이게 이 모델의 한계를 보는 좋은 방법이에요.</li>
+</ul>
+<p class="small">구글 MediaPipe 손 인식 모델(Hand Landmarker)을 기기 안에서 돌려요. 영상은 어디에도 보내지 않아요.</p>
+</main>
+
+<script type="module">
+{
+const CFG = {bundle: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/vision_bundle.mjs', wasm: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm/', model: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'};
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d'), vid = $('v'), stage = $('stage'), wrap = $('wrap');
+const st = {lines: 'pair', scale: 'penta', video: true, joints: true, facing: 'user'};
+let lm = null, loading = null, delegate = '', running = false, src = '', stream = null, raf = 0;
+let lastTs = 0, lastVT = -1, res = null, fps = 0, lastFrameT = 0, infer = 0, hist = [], lastHud = '', hudT = 0;
+let audio = null, master = null, soundOn = false, voices = 0;
+const strings = new Map();
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+const TIPS = [4, 8, 12, 16, 20];
+const FCOL = ['#ffb23e', '#ff6b5e', '#ff5fae', '#a594ff', '#4cc9ff'];
+const NAMES = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+const PENTA = [0, 3, 5, 7, 10];
+const inFrame = (() => { try { return window.self !== window.top } catch (e) { return true } })();
+
+const abs = u => new URL(u, location.href).href;
+const say = t => { $('msg').textContent = t };
+const mb = n => (n / 1048576).toFixed(1);
+const nname = m => NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+const freq = m => 440 * 2 ** ((m - 69) / 12);
+function snap(m) {
+  if (st.scale === 'chrom') return Math.round(m);
+  let best = Math.round(m), bd = 99;
+  for (let k = Math.floor(m) - 3; k <= Math.ceil(m) + 3; k++) {
+    if (!PENTA.includes((((k - 4) % 12) + 12) % 12)) continue;
+    const d = Math.abs(k - m);
+    if (d < bd) { bd = d; best = k }
+  }
+  return best;
+}
+
+async function fetchBytes(url, on) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('모델 파일을 받지 못했어요 (' + r.status + ')');
+  const tot = +r.headers.get('content-length') || 0;
+  if (!r.body) return new Uint8Array(await r.arrayBuffer());
+  const rd = r.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const {done, value} = await rd.read();
+    if (done) break;
+    parts.push(value); got += value.length; on(got, tot);
+  }
+  const out = new Uint8Array(got);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length }
+  return out;
+}
+
+function b64(t) {
+  t = t.replace(/\s+/g, '');
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(t);
+  const bin = atob(t), out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function getModel() {
+  if (lm) return lm;
+  if (!loading) loading = (async () => {
+    say('손 인식 모델을 불러오는 중이에요…');
+    const {HandLandmarker} = await import(abs(CFG.bundle));
+    let buf = await fetchBytes(abs(CFG.model), (got, tot) => say('모델 받는 중 ' + mb(got) + (tot ? ' / ' + mb(tot) : '') + ' MB'));
+    if (/\.b64\.txt$/.test(CFG.model)) buf = b64(new TextDecoder().decode(buf));
+    say('모델 준비 중이에요…');
+    const fs = {wasmLoaderPath: abs(CFG.wasm + 'vision_wasm_internal.js'), wasmBinaryPath: abs(CFG.wasm + 'vision_wasm_internal.wasm')};
+    let last = null;
+    for (const d of ['GPU', 'CPU']) {
+      try {
+        const m = await HandLandmarker.createFromOptions(fs, {
+          baseOptions: {modelAssetBuffer: new Uint8Array(buf), delegate: d},
+          runningMode: 'VIDEO', numHands: 2,
+          minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5
+        });
+        delegate = d; lm = m; return m;
+      } catch (e) { last = e; console.warn('delegate ' + d + ' failed', e) }
+    }
+    throw last;
+  })();
+  try { return await loading } catch (e) { loading = null; throw e }
+}
+
+function stopSrc() {
+  running = false; cancelAnimationFrame(raf);
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null }
+  if (vid.src && vid.src.startsWith('blob:')) URL.revokeObjectURL(vid.src);
+  vid.pause(); vid.removeAttribute('src'); vid.srcObject = null; vid.load();
+  res = null; src = ''; strings.clear(); hist = []; fps = 0; infer = 0; lastFrameT = 0; lastVT = -1;
+  $('stop').hidden = true;
+}
+
+function camBlocked(e) {
+  console.warn(e);
+  if (inFrame) {
+    say('이 화면 안에서는 카메라가 막혀 있어요.');
+    $('note').textContent = "'영상으로 테스트'를 누르면 영상을 바로 찍거나 골라서 같은 방식으로 인식해 볼 수 있어요.";
+  } else if (e && e.name === 'NotAllowedError') {
+    say('카메라 권한이 거부됐어요. 브라우저 설정에서 허용한 뒤 다시 눌러 주세요.');
+  } else if (!window.isSecureContext) {
+    say('보안 연결(https)이 아니라서 카메라를 쓸 수 없어요.');
+  } else {
+    say('카메라를 켜지 못했어요' + (e && e.name ? ' (' + e.name + ')' : '') + '.');
+  }
+  idle();
+}
+
+async function startCam() {
+  stopSrc();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return camBlocked();
+  const model = getModel().catch(e => e);
+  try {
+    say('카메라 켜는 중이에요…');
+    stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: st.facing, width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
+  } catch (e) { return camBlocked(e) }
+  vid.srcObject = stream; src = 'cam';
+  try { await vid.play() } catch (e) { console.warn(e) }
+  await model;
+  begin();
+}
+
+async function startFile(f) {
+  stopSrc();
+  const model = getModel().catch(e => e);
+  vid.src = URL.createObjectURL(f); vid.loop = true; src = 'file';
+  say('영상 여는 중이에요…');
+  try { await vid.play() } catch (e) { say('이 영상을 재생하지 못했어요.'); console.warn(e); return }
+  await model;
+  begin();
+}
+
+async function begin() {
+  try { await getModel() } catch (e) {
+    console.error(e);
+    say('모델을 불러오지 못했어요: ' + (e && e.message ? e.message : e));
+    return;
+  }
+  if (!src) return;
+  running = true; say(''); $('stop').hidden = false;
+  cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+}
+
+function loop(now) {
+  if (!running) return;
+  raf = requestAnimationFrame(loop);
+  if (vid.readyState < 2 || !vid.videoWidth) return;
+  if (vid.videoWidth !== cv.width || vid.videoHeight !== cv.height) { cv.width = vid.videoWidth; cv.height = vid.videoHeight; fit() }
+  const vt = vid.currentTime;
+  if (vt !== lastVT) {
+    lastVT = vt;
+    const ts = Math.max(performance.now(), lastTs + 1); lastTs = ts;
+    const t0 = performance.now();
+    try { res = lm.detectForVideo(vid, ts) } catch (e) { console.error(e) }
+    const dt = performance.now() - t0;
+    infer = infer ? infer * 0.85 + dt * 0.15 : dt;
+    if (lastFrameT) { const f = 1000 / (ts - lastFrameT); fps = fps ? fps * 0.9 + f * 0.1 : f }
+    lastFrameT = ts;
+    hist.push({t: ts, n: res && res.landmarks ? res.landmarks.length : 0});
+    while (hist.length && hist[0].t < ts - 3000) hist.shift();
+  }
+  draw(now, true);
+}
+
+function handsFrom(r, W, H, mir) {
+  if (!r || !r.landmarks) return [];
+  return r.landmarks.map((pts, i) => {
+    const c = r.handedness && r.handedness[i] && r.handedness[i][0];
+    // MediaPipe assumes a mirrored image; we feed raw frames, so swap the label.
+    return {
+      p: pts.map(q => ({x: (mir ? 1 - q.x : q.x) * W, y: q.y * H})),
+      side: c && c.categoryName === 'Left' ? 'R' : 'L',
+      score: c ? c.score : 0
+    };
+  });
+}
+
+function label(text, x, y, k, bg, fg) {
+  ctx.font = '600 ' + Math.round(15 * k) + 'px "IBM Plex Sans KR", system-ui, sans-serif';
+  const w = ctx.measureText(text).width + 12 * k, h = 22 * k;
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x - w / 2, y - h / 2, w, h, 6 * k); else ctx.rect(x - w / 2, y - h / 2, w, h);
+  ctx.fill();
+  ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y + 1 * k);
+}
+
+function drawHand(h, k) {
+  ctx.lineWidth = 3 * k; ctx.strokeStyle = '#3ddc84'; ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const [a, b] of BONES) { ctx.moveTo(h.p[a].x, h.p[a].y); ctx.lineTo(h.p[b].x, h.p[b].y) }
+  ctx.stroke();
+  ctx.fillStyle = '#ff4b3e';
+  for (let i = 0; i < 21; i++) {
+    ctx.beginPath(); ctx.arc(h.p[i].x, h.p[i].y, (TIPS.includes(i) ? 6.5 : 4.5) * k, 0, 7); ctx.fill();
+  }
+  if (h.score) label((h.side === 'R' ? '오른손 ' : '왼손 ') + Math.round(h.score * 100) + '%', h.p[0].x, h.p[0].y + 24 * k, k, 'rgba(0,0,0,.65)', '#fff');
+}
+
+function pluck(s0, x) {
+  s0.amp = 1; s0.t = performance.now();
+  if (!soundOn || !audio || voices > 14) return;
+  playTone(freq(s0.note), Math.max(-1, Math.min(1, x / cv.width * 2 - 1)));
+}
+
+function drawStrings(hands, now, k, live) {
+  const segs = [], diag = Math.hypot(cv.width, cv.height);
+  if (st.lines === 'pair' && hands.length >= 2) {
+    const [a, b] = [...hands].sort((u, v) => u.p[9].x - v.p[9].x);
+    TIPS.forEach((t, f) => {
+      const p = a.p[t], q = b.p[t];
+      const r = Math.min(Math.max(Math.hypot(p.x - q.x, p.y - q.y) / diag, 0.04), 0.8);
+      segs.push({key: 'p' + f, p, q, f, m: 76 - (r - 0.04) / 0.76 * 36});
+    });
+  }
+  if (st.lines === 'pinch') hands.forEach((h, i) => {
+    const p = h.p[4], q = h.p[8];
+    const hs = Math.hypot(h.p[0].x - h.p[9].x, h.p[0].y - h.p[9].y) || 1;
+    const r = Math.min(Math.max(Math.hypot(p.x - q.x, p.y - q.y) / hs, 0.05), 1.6);
+    segs.push({key: 'h' + h.side + i, p, q, f: h.side === 'R' ? 1 : 4, m: 74 - (r - 0.05) / 1.55 * 26});
+  });
+  const seen = new Set();
+  for (const g of segs) {
+    seen.add(g.key);
+    const mx0 = (g.p.x + g.q.x) / 2, my0 = (g.p.y + g.q.y) / 2;
+    let s0 = strings.get(g.key);
+    if (!s0) { s0 = {note: snap(g.m), amp: 0, t: 0}; strings.set(g.key, s0); if (live) pluck(s0, mx0) }
+    else if (live && Math.abs(g.m - s0.note) > 0.75) {
+      const n = snap(g.m);
+      if (n !== s0.note && performance.now() - s0.t > 70) { s0.note = n; pluck(s0, mx0) }
+    }
+    const age = Math.max(0, (performance.now() - s0.t) / 1000);
+    const amp = live ? s0.amp * Math.exp(-age * 4) : 0;
+    const dx = g.q.x - g.p.x, dy = g.q.y - g.p.y, len = Math.hypot(dx, dy) || 1;
+    const off = amp * Math.sin(age * 60) * 16 * k;
+    ctx.strokeStyle = FCOL[g.f]; ctx.lineWidth = 2.5 * k; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(g.p.x, g.p.y);
+    ctx.quadraticCurveTo(mx0 - dy / len * off * 2, my0 + dx / len * off * 2, g.q.x, g.q.y);
+    ctx.stroke();
+    label(nname(s0.note), mx0, my0 - 14 * k, k, FCOL[g.f], '#111');
+  }
+  for (const key of [...strings.keys()]) if (!seen.has(key)) strings.delete(key);
+}
+
+function draw(now, live) {
+  const W = cv.width, H = cv.height, mir = src === 'cam' && st.facing === 'user';
+  const k = Math.hypot(W, H) / 1000;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (st.video && live) {
+    ctx.save();
+    if (mir) { ctx.translate(W, 0); ctx.scale(-1, 1) }
+    ctx.drawImage(vid, 0, 0, W, H);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.fillRect(0, 0, W, H);
+  }
+  const hands = live ? handsFrom(res, W, H, mir) : demoHands(W, H);
+  if (st.lines !== 'off') drawStrings(hands, now, k, live);
+  if (st.joints) for (const h of hands) drawHand(h, k);
+  if (live) hud(hands, now);
+}
+
+function hud(hands, now) {
+  if (now - hudT < 150) return;
+  hudT = now;
+  const ok = hist.length ? Math.round(hist.filter(h => h.n > 0).length / hist.length * 100) : 0;
+  const rows = [
+    ['초당 처리', fps ? Math.round(fps) + ' fps' : '–'],
+    ['처리 시간', infer ? Math.round(infer) + ' ms' : '–'],
+    ['찾은 손', hands.length + '개'],
+    ['최근 3초 인식률', ok + '%'],
+    ['계산 장치', delegate || '–']
+  ];
+  hands.forEach(h => rows.push([(h.side === 'R' ? '오른손' : '왼손') + ' 확신도', Math.round(h.score * 100) + '%']));
+  const html = rows.map(([a, b]) => '<div><span>' + a + '</span><b>' + b + '</b></div>').join('');
+  if (html !== lastHud) { $('hud').innerHTML = html; lastHud = html }
+}
+
+function demoHand(cx, cy, s, flip) {
+  const v = (a, d) => [Math.sin(a * Math.PI / 180) * d, -Math.cos(a * Math.PI / 180) * d];
+  const P = [[0, 0]];
+  let [x, y] = v(-50, 0.32); P.push([x, y]);
+  for (const d of [0.34, 0.28, 0.24]) { const [a, b] = v(-72, d); x += a; y += b; P.push([x, y]) }
+  [[-18, -26, 0.9], [-4, -8, 0.96], [10, 10, 0.92], [24, 30, 0.84]].forEach(([base, ang, dist], j) => {
+    let [px, py] = v(base, dist); P.push([px, py]);
+    const L = j === 3 ? [0.32, 0.22, 0.18] : [0.42, 0.28, 0.22];
+    for (const d of L) { const [a, b] = v(ang, d); px += a; py += b; P.push([px, py]) }
+  });
+  // fingers point sideways, toward the other hand
+  return {p: P.map(([a, b]) => ({x: cx + (flip ? b : -b) * s, y: cy + a * s})), side: flip ? 'R' : 'L', score: 0};
+}
+function demoHands(W, H) {
+  const s = H * 0.3;
+  return [demoHand(W * 0.1, H * 0.52, s, false), demoHand(W * 0.9, H * 0.52, s, true)];
+}
+
+function idle() {
+  running = false; cancelAnimationFrame(raf);
+  cv.width = 1280; cv.height = 720; fit();
+  $('hud').innerHTML = ''; lastHud = '';
+  strings.clear();
+  draw(0, false);
+  strings.clear();
+}
+
+function fit() {
+  const ar = cv.width / cv.height, w = wrap.clientWidth;
+  const h = Math.min(innerHeight * 0.72, w / ar);
+  stage.style.height = h + 'px';
+  stage.style.width = Math.min(w, h * ar) + 'px';
+  if (!running && !src) { /* keep idle art */ }
+}
+
+function playTone(f, pan) {
+  const t = audio.currentTime;
+  const o1 = audio.createOscillator(), o2 = audio.createOscillator(), fl = audio.createBiquadFilter(), g = audio.createGain();
+  const p = audio.createStereoPanner ? audio.createStereoPanner() : null;
+  o1.type = 'sawtooth'; o2.type = 'triangle';
+  o1.frequency.value = f; o2.frequency.value = f * 1.004;
+  fl.type = 'lowpass'; fl.Q.value = 3;
+  fl.frequency.setValueAtTime(Math.min(7000, f * 14), t);
+  fl.frequency.exponentialRampToValueAtTime(Math.max(180, f * 1.4), t + 0.7);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.2, t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+  o1.connect(fl); o2.connect(fl); fl.connect(g);
+  if (p) { p.pan.value = pan; g.connect(p); p.connect(master) } else g.connect(master);
+  o1.start(t); o2.start(t); o1.stop(t + 1.6); o2.stop(t + 1.6);
+  voices++; o1.onended = () => { voices-- };
+}
+
+async function toggleSound() {
+  try {
+    if (!audio) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      audio = new AC();
+      const comp = audio.createDynamicsCompressor();
+      master = audio.createGain(); master.gain.value = 0.7;
+      master.connect(comp); comp.connect(audio.destination);
+    }
+    soundOn = !soundOn;
+    if (soundOn) { await audio.resume(); playTone(freq(64), 0) }
+  } catch (e) { console.warn(e); soundOn = false; say('이 화면에서는 소리를 켤 수 없어요.') }
+  $('snd').textContent = soundOn ? '소리 끄기' : '소리 켜기';
+  $('snd').classList.toggle('on', soundOn);
+  $('snd').setAttribute('aria-pressed', String(soundOn));
+}
+
+function syncUI() {
+  $('lines').value = st.lines; $('scale').value = st.scale;
+  $('showv').checked = st.video; $('showj').checked = st.joints;
+}
+function changed() { if (!running) idle() }
+
+$('cam').addEventListener('click', startCam);
+$('flip').addEventListener('click', () => { st.facing = st.facing === 'user' ? 'environment' : 'user'; startCam() });
+$('file').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) startFile(f); e.target.value = '' });
+$('stop').addEventListener('click', () => { stopSrc(); say(''); idle() });
+$('snd').addEventListener('click', toggleSound);
+$('lines').addEventListener('change', e => { st.lines = e.target.value; strings.clear(); changed() });
+$('scale').addEventListener('change', e => { st.scale = e.target.value; strings.clear(); changed() });
+$('showv').addEventListener('change', e => { st.video = e.target.checked });
+$('showj').addEventListener('change', e => { st.joints = e.target.checked; changed() });
+const ro = new ResizeObserver(() => { fit(); if (!running) idle() });
+ro.observe(wrap);
+
+const hot = window.claude && window.claude.hot;
+if (hot) hot.snapshot(() => ({lines: st.lines, scale: st.scale, video: st.video, joints: st.joints, facing: st.facing}));
+const start = d => {
+  if (d && typeof d === 'object') for (const key of Object.keys(st)) if (key in d && typeof d[key] === typeof st[key]) st[key] = d[key];
+  syncUI(); idle();
+  if (inFrame && !navigator.mediaDevices) $('note').textContent = "이 화면 안에서는 카메라를 쓸 수 없어요. '영상으로 테스트'로 영상을 찍거나 골라 보세요.";
+};
+if (hot && hot.ready) hot.ready(start); else start(hot && hot.data ? hot.data : {});
+window.__ht = {getModel, st, get res() { return res }, get fps() { return fps }, get delegate() { return delegate }};
+}
+</script>
+</body>
+</html>
